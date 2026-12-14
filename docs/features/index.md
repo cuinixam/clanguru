@@ -24,19 +24,151 @@ clanguru docs --source-file src/example.c --output-file docs/example.md --format
 clanguru docs --source-file src/example.c --output-file docs/example.rst --format rst
 ```
 
+### Page Layout
+
+The page shows the file from top to bottom. A source file (`.c`, `.cpp`) and a header render the same way.
+
+- A comment with a doc tag (see "Tagged Documentation Blocks" below) becomes text, or a trace item for `@trace`, at the place where it stands. Its lines are left out of the code.
+- All other lines become code blocks, with their real line numbers. Blank lines at the start and the end of a code block are dropped.
+- A comment without a doc tag stays in the code as you wrote it.
+- A doc comment counts only when it stands alone on its lines. A doc comment on a line with code stays in the code.
+- A doc comment inside a function or struct body also counts. It splits the code there.
+- Only active doc comments count. A doc comment in an `#if` branch that the preprocessor skips stays in the code block as plain code and creates no trace item. A variant documents only what it compiles. Inactive branches stay on the page. The `#if` line itself is active, so a doc comment directly above it counts even when the branch is skipped: put the comment inside the branch.
+
+Header `door.h`:
+
+```c
+/**
+ * @docs
+ * Door switch driver interface.
+ * @enddocs
+ */
+#ifndef DOOR_H
+#define DOOR_H
+
+/**
+ * @trace Debounce time
+ * type: impl
+ * id: SWIMPL_DS-001
+ * implements: SWDD_DS-100
+ */
+#define DOOR_DEBOUNCE_MS 20
+
+/**
+ * @trace Door states
+ * type: impl
+ * id: SWIMPL_DS-002
+ * implements: SWDD_DS-101
+ */
+typedef enum
+{
+    DOOR_CLOSED,
+    DOOR_OPEN
+} door_state_t;
+
+#if DOOR_HAS_LOCK
+/**
+ * @trace Lock the door
+ * type: impl
+ * id: SWIMPL_DS-003
+ */
+void door_lock(void);
+#endif
+
+#endif /* DOOR_H */
+```
+
+The compilation database has one entry, `door.c`, compiled with `-DDOOR_HAS_LOCK=0`. Running:
+
+```shell
+clanguru docs --source-file door.h --output-file door.md --compilation-database compile_commands.json
+```
+
+Output (Myst Markdown):
+
+````md
+# door.h
+
+Door switch driver interface.
+
+```{code-block} c
+:linenos:
+:lineno-start: 6
+
+#ifndef DOOR_H
+#define DOOR_H
+```
+
+```{impl} Debounce time
+:id: SWIMPL_DS-001
+:implements: SWDD_DS-100
+```
+
+
+```{code-block} c
+:linenos:
+:lineno-start: 15
+
+#define DOOR_DEBOUNCE_MS 20
+```
+
+```{impl} Door states
+:id: SWIMPL_DS-002
+:implements: SWDD_DS-101
+```
+
+
+```{code-block} c
+:linenos:
+:lineno-start: 23
+
+typedef enum
+{
+    DOOR_CLOSED,
+    DOOR_OPEN
+} door_state_t;
+
+#if DOOR_HAS_LOCK
+/**
+ * @trace Lock the door
+ * type: impl
+ * id: SWIMPL_DS-003
+ */
+void door_lock(void);
+#endif
+
+#endif /* DOOR_H */
+```
+````
+
+The `#if DOOR_HAS_LOCK` branch is inactive, so its `@trace` comment stays in the code and `SWIMPL_DS-003` is not created.
+
+A comment above a prototype in a header appears only on the page of the header, not on the page of the source file that defines the function. Each trace item has one place, so its ID stays unique.
+
+Changed output: earlier versions put one section per function under `Functions` and `Classes`, and also showed the comment above a prototype in a header in the section of the function. To keep the trace items you wrote above prototypes, document the header too.
+
 ### Compilation Database Support
 
-For complex projects with external headers, specify a compilation database:
+Specify a compilation database to give the file its compile options. Clanguru needs them to find the included headers and to tell the active `#if` branches from the inactive ones:
 
 ```shell
 clanguru docs --source-file src/example.c --output-file docs/example.md --compilation-database compile_commands.json
 ```
 
-This approach is ideal for projects that need quick, straightforward documentation without the overhead of more complex systems.
+A source file uses the options of its entry in the database. A header has no entry of its own, so clanguru takes its options in this order (the same holds for a source file without an entry):
+
+1. With `--header-source`, the options common to the named sources. Repeat the option to name several sources. A named source without an entry in the database stops the run with an error.
+2. Without `--header-source`, the options common to all entries of the database.
+
+```shell
+clanguru docs --source-file include/door.h --output-file docs/door.md --compilation-database compile_commands.json --header-source src/door.c --header-source src/door_lock.c
+```
+
+Without `--compilation-database`, `docs` renders the file without options and writes a warning that the active and inactive `#if` branches of the file cannot be told apart.
 
 ### Source Links
 
-Add `--source-links` to put a link to the source location right above the code block of each declaration. A free doc comment at file scope gets its link after its doc text, pointing at the first line of the comment.
+Add `--source-links` to put a link to the source location right above each code block.
 
 ```shell
 clanguru docs --source-file src/example.c --output-file docs/example.md --source-links --project-root .
@@ -48,7 +180,7 @@ The link has the form `[<path>:<line>](source:<path>#<line>)`, for example:
 [components/light_controller/src/light_controller.c:42](source:components/light_controller/src/light_controller.c#42)
 ```
 
-The line is the first line of the declaration. With `--project-root` the path is relative to that folder. Without it the path is absolute. The switch is off by default, so the output does not change unless you ask for it.
+The line is the first line of the code block. With `--project-root` the path is relative to that folder. Without it the path is absolute. The switch is off by default, so the output does not change unless you ask for it.
 
 Source links work for Markdown and Myst Markdown only. With `--format rst` the command stops with an error.
 
@@ -56,7 +188,7 @@ Clanguru does not resolve the link. The tool that builds your report decides whe
 
 ### Tagged Documentation Blocks
 
-Only tagged blocks (and `@trace` blocks, see below) reach the output. All other comment text is ignored. Wrap the text you want to emit in a tag pair:
+Only tagged blocks (and `@trace` blocks, see below) reach the output as text. Wrap the text you want to emit in a tag pair:
 
 | Opening | Closing     | When it is emitted                                     |
 | ------- | ----------- | ------------------------------------------------------ |
@@ -65,6 +197,8 @@ Only tagged blocks (and `@trace` blocks, see below) reach the output. All other 
 | `@rst`  | `@endrst`   | Only when generating RestructuredText.                 |
 
 A comment may contain multiple tagged blocks; they are emitted in source order. Tags also accept the backslash form (`\docs`/`\endrst`/â€¦) to play nicely with Doxygen-flavoured comments.
+
+A comment with only `@rst` blocks is left out of the code, and renders nothing in Markdown. The same holds for a comment with only `@md` blocks in RestructuredText.
 
 ```c
 /**
@@ -75,92 +209,6 @@ A comment may contain multiple tagged blocks; they are emitted in source order. 
  */
 int sum(int a, int b) { return a + b; }
 ```
-
-#### Where blocks may stand
-
-Tagged blocks work in any comment at file level, not only above a function or class:
-
-- A block directly above a function definition or class appears once, in the section of that declaration.
-- A block directly above the declaration of a function in a header also appears in the section of that function. See "Blocks in the header" below.
-- Any other file-level block is a free block. This includes the file header and the comments above prototypes in the source file, variables, structs and typedefs.
-- Free blocks appear under the file title, before `Functions`, in source order.
-- Free blocks support `@md`, `@rst`, `@trace` and Jinja like declaration blocks. The `gtest` variables are not set. Errors name the source file and the line of the comment.
-- Comments inside function bodies, struct or class bodies and other code are ignored.
-- Comments in code that the preprocessor skips (`#if 0`, an `#ifdef` of a disabled feature) are ignored. A variant documents only what it compiles.
-
-Source file `demo.c`:
-
-```c
-/**
- * @docs
- * Door driver overview.
- * @enddocs
- */
-#include <stdint.h>
-
-/** @docs
- * Timing rules for the door switch.
- * @enddocs */
-static int timeout_ms;
-
-/**
- * @docs
- * Debounces the switch.
- * @enddocs
- */
-int debounce(void) { return 0; }
-```
-
-Output (Myst Markdown):
-
-````md
-# demo.c
-
-Door driver overview.
-
-Timing rules for the door switch.
-
-## Functions
-
-### debounce
-
-Debounces the switch.
-
-```{code-block} c
-:linenos:
-:lineno-start: 18
-
-int debounce(void) { return 0; }
-```
-````
-
-Known limit: a comment directly above the first function belongs to that function, even when you mean it as a file header. Blank lines do not separate them. Code such as `#include` does, as in the example above.
-
-Known limit: a comment directly above an `#if` line is active code and stays a free block, even when the code under the `#if` is skipped. Put the block inside the `#if`.
-
-#### Blocks in the header
-
-You can keep the description and the traceability of a function next to its prototype in the header. Clanguru reads the blocks directly above every declaration of the function in an included header and puts them in the section of the function:
-
-- The header blocks come first, then the blocks above the definition.
-- Several headers that declare the function are read in include order.
-- Errors name the header path relative to the source file, such as `../include/door.h:2`, and the line of the comment.
-
-```c
-/* door.h */
-/** @docs Debounces the switch. @enddocs */
-int debounce(void);
-```
-
-```c
-/* door.c */
-#include "door.h"
-int debounce(void) { return 0; }
-```
-
-The section of `debounce` shows "Debounces the switch." above the code.
-
-Known limit: in a C++ source, prototypes inside an `extern "C"` block are not read yet (CLG-010).
 
 ### Trace Blocks
 
@@ -205,11 +253,11 @@ Rules:
 - A `@trace` block works inside and outside a `@docs` block, in source order. The backslash form `\trace` also works.
 - A `@trace` inside an `@rst` or `@md` block belongs to that block and appears only in that output format.
 - Jinja placeholders are resolved before the trace is rendered, as in the other blocks.
-- A trace without `type`, or with a line that is neither `key: value` nor a continuation, stops the run with an error that names the declaration.
+- A trace without `type`, or with a line that is neither `key: value` nor a continuation, stops the run with an error that names the file and the line of the comment.
 
 ### Placeholder Expansion
 
-Each tagged block is rendered as a [Jinja2](https://jinja.palletsprojects.com/) template before being emitted. A `gtest` namespace is exposed when the declaration is a GoogleTest macro call (`TEST`, `TEST_P`, `TEST_F`, `TYPED_TEST`, `TYPED_TEST_P`):
+Each tagged block is rendered as a [Jinja2](https://jinja.palletsprojects.com/) template before being emitted. A `gtest` namespace is exposed when the code right after the comment starts with a GoogleTest macro call (`TEST`, `TEST_P`, `TEST_F`, `TYPED_TEST`, `TYPED_TEST_P`):
 
 | Variable      | Value                                        |
 | ------------- | -------------------------------------------- |
@@ -243,9 +291,9 @@ Parameterised tests keep the `INSTANTIATE_TEST_SUITE_P` prefix as literal text â
 TEST_P(BlinkPeriodTest, CalculatesCorrectBlinkPeriod) { /* ... */ }
 ```
 
-Undefined variables (for example, `{{ gtest.test }}` on a non-test function) raise an error that names the offending declaration and the line of the comment, so mistakes surface at doc-generation time rather than downstream in the Sphinx build.
+Undefined variables (for example, `{{ gtest.test }}` above a function that is not a test) raise an error that names the file and the line of the comment, so mistakes surface at doc-generation time rather than downstream in the Sphinx build.
 
-`gtest` is set only for a block directly above a GoogleTest macro. Nothing may stand between the comment and the macro: no code and no preprocessor line. A comment above an `#ifdef` line does not belong to the test inside it. Put the comment inside the `#ifdef`, directly above the test.
+`gtest` is set only for a block directly above a GoogleTest macro. Only plain comments may stand between the block and the macro: no code and no preprocessor line. A comment above an `#ifdef` line does not belong to the test inside it. Put the comment inside the `#ifdef`, directly above the test.
 
 ## Mock Generation
 
@@ -451,27 +499,21 @@ Will produce `example.md`:
 ````{code} markdown
 # example.c
 
-## Functions
+```{code-block} c
+:linenos:
+:lineno-start: 1
 
-### add
-
-This function adds two integers
-
-```c
+// This function adds two integers
 int add(int a, int b) {
     return a + b;
 }
-```
 
-### multiply
-
-This function multiplies two integers
-and returns the result
-
-```c
+/*
+ * This function multiplies two integers
+ * and returns the result
+ */
 int multiply(int a, int b) {
     return a * b;
 }
 ```
-
 ````

@@ -230,8 +230,8 @@ class CLangParser:
     def __init__(self) -> None:
         self.index = Index.create()
 
-    def load(self, file: Path, compilation_options_manager: CompilationOptionsManager | None = None) -> TranslationUnit:
-        args = compilation_options_manager.get_includes_and_defines(file) if compilation_options_manager else []
+    def load(self, file: Path, compilation_options_manager: CompilationOptionsManager | None = None, header_sources: list[Path] | None = None) -> TranslationUnit:
+        args = compilation_options_manager.get_includes_and_defines(file, header_sources) if compilation_options_manager else []
         try:
             translation_unit = TranslationUnit(
                 raw_tu=self.index.parse(str(file), args=args, options=_TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD), tokens=TokensCollection([]), nodes=[]
@@ -355,58 +355,7 @@ class CLangParser:
         return comments
 
     @staticmethod
-    def get_declaration_descriptions(tu: TranslationUnit, functions: list[Function]) -> dict[Cursor, list[list[Token]]]:
-        """
-        Collect the comments directly above the declarations of the functions in other files, such as their prototypes in a header.
-
-        Maps the canonical cursor of a function to one list of comment tokens per declaration that has comments,
-        in the order of the declarations. Searches the top-level nodes once and tokenizes each file once.
-        """
-        canonicals = {function.origin.raw_node.canonical for function in functions}
-        source_file = tu.source_file.resolve()
-        tokens_by_file: dict[str, dict[int, Token]] = {}
-        descriptions: dict[Cursor, list[list[Token]]] = {}
-        for node in tu.nodes:
-            cursor = node.raw_node
-            if cursor.kind != CursorKind.FUNCTION_DECL or cursor.is_definition() or cursor.canonical not in canonicals:
-                continue
-            declaration_file = cursor.location.file
-            if declaration_file is None or Path(declaration_file.name).resolve() == source_file:
-                continue
-            if declaration_file.name not in tokens_by_file:
-                tokens_by_file[declaration_file.name] = CLangParser._tokens_by_offset(tu, declaration_file.name)
-            description = CLangParser._description_above(tu, cursor, tokens_by_file[declaration_file.name])
-            if description:
-                descriptions.setdefault(cursor.canonical, []).append(description)
-        return descriptions
-
-    @staticmethod
-    def _tokens_by_offset(tu: TranslationUnit, file_name: str) -> dict[int, Token]:
-        """Tokenize a file of the translation unit, such as an included header, and index the tokens by their start offset."""
-        extent = tu.raw_tu.get_extent(file_name, (0, Path(file_name).stat().st_size))
-        return {token.cached_offset_start: token for token in CLangParser._extract_tokens(tu.raw_tu.get_tokens(extent=extent))}
-
-    @staticmethod
-    def _description_above(tu: TranslationUnit, cursor: Cursor, tokens_by_offset: dict[int, Token]) -> list[Token]:
-        first_token = tokens_by_offset.get(cursor.extent.start.offset)
-        if first_token is None:
-            return []
-        return CLangParser.search_description(Node(raw_node=cursor, previous_node=None, next_node=None, tokens=TokensCollection([first_token]), parent=tu))
-
-    @staticmethod
-    def get_file_scope_comments(tu: TranslationUnit) -> list[Token]:
-        """Comment tokens of the source file that are not inside a top-level node of that file, in source order."""
-        source_file_name = tu.raw_tu.get_file(str(tu.source_file)).name
-        spans = [
-            (node.raw_node.extent.start.offset, node.raw_node.extent.end.offset)
-            for node in tu.nodes
-            if node.raw_node.location.file is not None and node.raw_node.location.file.name == source_file_name
-        ]
-        skipped = CLangParser._get_skipped_ranges(tu)
-        return [token for token in tu.tokens if token.is_comment and not any(start <= token.cached_offset_start < end for start, end in spans + skipped)]
-
-    @staticmethod
-    def _get_skipped_ranges(tu: TranslationUnit) -> list[tuple[int, int]]:
+    def get_skipped_ranges(tu: TranslationUnit) -> list[tuple[int, int]]:
         """Start and end offsets of the ranges of the source file that the preprocessor skips."""
         conf.lib.clang_getSkippedRanges.argtypes = [_TranslationUnit, File]
         conf.lib.clang_getSkippedRanges.restype = ctypes.POINTER(_SourceRangeList)

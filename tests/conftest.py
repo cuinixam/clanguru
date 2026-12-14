@@ -60,13 +60,13 @@ def gtest_include_path() -> Path:
     return path
 
 
-def make_compile_commands(tmp_path: Path, source_file: Path, include_paths: Iterable[Path]) -> Path:
-    """Write a minimal `compile_commands.json` referencing `source_file` with `-I` include paths."""
-    include_args = " ".join(f"-I{path}" for path in include_paths)
+def make_compile_commands(tmp_path: Path, source_file: Path, include_paths: Iterable[Path], defines: Iterable[str] = ()) -> Path:
+    """Write a minimal `compile_commands.json` referencing `source_file` with `-I` include paths and `-D` defines."""
+    preprocessor_args = " ".join([*(f"-I{path}" for path in include_paths), *(f"-D{define}" for define in defines)])
     entry = {
         "directory": str(tmp_path),
         "file": str(source_file),
-        "command": f"clang++ {include_args} -c {source_file}",
+        "command": f"clang++ {preprocessor_args} -c {source_file}",
     }
     path = tmp_path / "compile_commands.json"
     path.write_text(json.dumps([entry]))

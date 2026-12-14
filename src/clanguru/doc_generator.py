@@ -1,3 +1,4 @@
+import codecs
 import os
 import re
 import textwrap
@@ -10,10 +11,10 @@ from typing import Union
 from jinja2 import Environment, StrictUndefined, TemplateError, UndefinedError, select_autoescape
 from py_app_dev.core.exceptions import UserNotificationException
 
-from clanguru.cparser import CLangParser, Declaration, Token, TranslationUnit
+from clanguru.cparser import CLangParser, Token, TranslationUnit
 
 GTEST_MACROS = ("TEST", "TEST_P", "TEST_F", "TYPED_TEST", "TYPED_TEST_P")
-_GTEST_DECL_RE = re.compile(rf"^\s*(?:{'|'.join(GTEST_MACROS)})\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)")
+_GTEST_DECL_RE = re.compile(rf"^(?:\s*(?://[^\n]*+|/\*(?:[^*]|\*(?!/))*\*/))*+\s*(?:{'|'.join(GTEST_MACROS)})\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)")
 _TEMPLATE_ENV = Environment(undefined=StrictUndefined, autoescape=select_autoescape(enabled_extensions=()))
 _GTEST_HINT = f". 'gtest' is set only for a block directly above a {'/'.join(GTEST_MACROS)} macro, with no code or preprocessor line in between"
 
@@ -382,7 +383,7 @@ def _parse_trace(body: str, declaration_name: str) -> TraceContent:
 
 
 def _detect_gtest(body_code: str) -> GTestInfo | None:
-    """Return `GTestInfo` if `body_code` starts with a recognized GTest macro call."""
+    """Return `GTestInfo` if `body_code` starts with a recognized GTest macro call, after any comments."""
     match = _GTEST_DECL_RE.match(body_code)
     if not match:
         return None
@@ -393,7 +394,7 @@ def _render_doc_template(content: str, declaration_name: str, gtest: GTestInfo |
     """
     Render a doc block as a Jinja2 template.
 
-    Undefined variables raise `UserNotificationException` with the declaration name so
+    Undefined variables raise `UserNotificationException` with the file and line of the doc block so
     authors can locate the faulty placeholder. An undefined `gtest` adds a hint where the
     block must stand. Content without `{{`/`{%` is returned verbatim (cheap short-circuit).
     """
@@ -431,31 +432,31 @@ def _source_link(path: str, line: int) -> TextContent:
     return TextContent(f"[{path}:{line}](source:{path}#{line})")
 
 
-def _build_declaration_section(
-    name: str,
-    declaration_descriptions: list[list[Token]],
-    description_tokens: list[Token],
-    body_code: str,
-    body_start_line: int,
-    tags: list[str],
-    source_dir: Path,
-    link_path: str | None = None,
-) -> Section:
-    section = Section(name)
-    gtest = _detect_gtest(body_code)
-    for tokens in declaration_descriptions:
-        section.content.extend(_collect_comment_contents(_relative_to_source(tokens[0].cached_file_name, source_dir), tokens, tags, gtest))
-    section.content.extend(_collect_comment_contents(name, description_tokens, tags, gtest))
-    if link_path is not None:
-        section.add_content(_source_link(link_path, body_start_line))
-    section.add_content(CodeContent(code=body_code, start_line=body_start_line))
-    return section
+def _code_content(lines: list[str], first_line: int, last_line: int) -> CodeContent | None:
+    """Code of the lines `first_line` to `last_line` (1-based, inclusive) without blank lines at the edges; None when all are blank."""
+    part = lines[first_line - 1 : last_line]
+    kept = [index for index, line in enumerate(part) if line.strip()]
+    if not kept:
+        return None
+    return CodeContent(code="\n".join(part[kept[0] : kept[-1] + 1]), start_line=first_line + kept[0])
 
 
-def _is_declared_in(declaration: Declaration, translation_unit: TranslationUnit) -> bool:
-    """Whether the declaration is located in the translation unit's own source file, not in an included header."""
-    location_file = declaration.origin.raw_node.location.file
-    return location_file is not None and Path(location_file.name).resolve() == translation_unit.source_file.resolve()
+def _is_doc_comment(token: Token, lines: list[bytes], skipped_ranges: list[tuple[int, int]]) -> bool:
+    """A comment with a doc tag that the preprocessor does not skip and that shares no line with code."""
+    if not token.is_comment or not _extract_doc_contents(CLangParser.get_comment_content(token), ["docs", "md", "rst"]):
+        return False
+    if any(start <= token.cached_offset_start < end for start, end in skipped_ranges):
+        return False
+    start, end = token.raw_token.extent.start, token.raw_token.extent.end
+    return not lines[start.line - 1][: start.column - 1].strip() and not lines[end.line - 1][end.column - 1 :].strip()
+
+
+def _code_items(code: CodeContent | None, link_path: str | None) -> list[SectionContent]:
+    if code is None:
+        return []
+    if link_path is None:
+        return [code]
+    return [_source_link(link_path, code.start_line or 0), code]
 
 
 def generate_doc_structure(
@@ -464,8 +465,8 @@ def generate_doc_structure(
     """
     Generate documentation structure from a translation unit.
 
-    Uses the CLangParser to extract functions and classes from the translation unit
-    and creates a DocStructure object with the extracted information.
+    The file renders from top to bottom: active doc comments become text and trace items,
+    all other lines become code blocks with their line numbers in the file.
     """
     if source_links and docs_format is DocsFormat.rst:
         raise UserNotificationException("Source links are not supported for the rst format, use md or myst")
@@ -475,41 +476,23 @@ def generate_doc_structure(
         resolved_source = translation_unit.source_file.resolve()
         link_path = _relative_to_source(str(resolved_source), project_root.resolve()) if project_root else resolved_source.as_posix()
 
-    source_dir = translation_unit.source_file.parent
-    doc = DocStructure(translation_unit.source_file.name)
-    functions = [f for f in CLangParser.get_functions(translation_unit) if f.is_definition and _is_declared_in(f, translation_unit)]
-    classes = [c for c in CLangParser.get_classes(translation_unit) if _is_declared_in(c, translation_unit)]
-    described = {token for declaration in (*functions, *classes) for token in declaration.description_tokens}
-    free_comments = [token for token in CLangParser.get_file_scope_comments(translation_unit) if token not in described]
-    for token in free_comments:
-        contents = _collect_comment_contents(translation_unit.source_file.name, [token], tags, None)
-        doc.content.extend(contents)
-        if contents and link_path is not None:
-            doc.content.append(_source_link(link_path, token.cached_line))
-    if functions:
-        functions_section = Section("Functions")
-        doc.add_section(functions_section)
-        declaration_descriptions = CLangParser.get_declaration_descriptions(translation_unit, functions)
-        for func in functions:
-            functions_section.add_subsection(
-                _build_declaration_section(
-                    func.name,
-                    declaration_descriptions.get(func.origin.raw_node.canonical, []),
-                    func.description_tokens,
-                    func.body.content,
-                    func.body.start_line,
-                    tags,
-                    source_dir,
-                    link_path,
-                )
-            )
+    file_name = translation_unit.source_file.name
+    content = translation_unit.source_file.read_bytes().replace(b"\r\n", b"\n")
+    bom_width = len(codecs.BOM_UTF8) if content.startswith(codecs.BOM_UTF8) else 0
+    raw_lines = (b" " * bom_width + content[bom_width:]).split(b"\n")
+    lines = [line.decode("utf-8", errors="replace") for line in content[bom_width:].split(b"\n")]
+    skipped_ranges = CLangParser.get_skipped_ranges(translation_unit)
+    comments = [token for token in translation_unit.tokens if _is_doc_comment(token, raw_lines, skipped_ranges)]
+    first_lines = [1, *(token.raw_token.extent.end.line + 1 for token in comments)]
+    last_lines = [*(token.cached_line - 1 for token in comments), len(lines)]
+    code_parts = [_code_content(lines, first, last) for first, last in zip(first_lines, last_lines)]
 
-    if classes:
-        classes_section = Section("Classes")
-        doc.add_section(classes_section)
-        for cls in classes:
-            classes_section.add_subsection(_build_declaration_section(cls.name, [], cls.description_tokens, cls.body.content, cls.body.start_line, tags, source_dir, link_path))
-
+    doc = DocStructure(file_name)
+    doc.content.extend(_code_items(code_parts[0], link_path))
+    for token, code in zip(comments, code_parts[1:]):
+        gtest = _detect_gtest(code.code) if code else None
+        doc.content.extend(_collect_comment_contents(file_name, [token], tags, gtest))
+        doc.content.extend(_code_items(code, link_path))
     return doc
 
 

@@ -5,6 +5,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 import pytest
+from py_app_dev.core.exceptions import UserNotificationException
 
 from clanguru.compilation_options_manager import (
     CompilationDatabase,
@@ -466,3 +467,71 @@ def test_program_not_named_like_a_compiler_is_never_run(tmp_path: Path) -> None:
     manager = write_database(tmp_path, script.as_posix(), "a.c")
     assert manager.get_includes_and_defines(tmp_path / "a.c") == ["-Iinc"]
     assert not (tmp_path / "ran.marker").exists()
+
+
+def write_options_database(tmp_path: Path, options_by_file: dict[str, list[str]]) -> CompilationOptionsManager:
+    db_file = tmp_path / "compile_commands.json"
+    entries = [{"directory": tmp_path.as_posix(), "file": name, "arguments": ["cc_unknown", *options, "-c", name]} for name, options in options_by_file.items()]
+    db_file.write_text(json.dumps(entries))
+    return CompilationOptionsManager(db_file)
+
+
+@pytest.fixture
+def two_source_manager(tmp_path: Path) -> CompilationOptionsManager:
+    return write_options_database(tmp_path, {"a.c": ["-DCOMMON", "-DFEATURE", "-Iinc"], "b.c": ["-DCOMMON", "-Iinc"]})
+
+
+@pytest.mark.parametrize(
+    "sources, expected",
+    [
+        pytest.param(["a.c"], ["-DCOMMON", "-DFEATURE", "-Iinc"], id="one_source_keeps_its_feature"),
+        pytest.param(["a.c", "b.c"], ["-DCOMMON", "-Iinc"], id="two_sources_drop_the_feature"),
+    ],
+)
+def test_header_uses_the_options_common_to_its_named_sources(tmp_path: Path, two_source_manager: CompilationOptionsManager, sources: list[str], expected: list[str]) -> None:
+    assert two_source_manager.get_includes_and_defines(tmp_path / "x.h", [tmp_path / name for name in sources]) == expected
+
+
+def test_header_without_named_sources_uses_the_options_common_to_all_entries(tmp_path: Path, two_source_manager: CompilationOptionsManager) -> None:
+    assert two_source_manager.get_includes_and_defines(tmp_path / "x.h", []) == ["-DCOMMON", "-Iinc"]
+
+
+@pytest.mark.parametrize(
+    "second_options, expected",
+    [
+        pytest.param(["-I", "x"], ["-I", "x"], id="same_value_kept_as_one_unit"),
+        pytest.param(["-I", "y"], [], id="different_value_dropped"),
+    ],
+)
+def test_separate_value_options_count_as_one_unit(tmp_path: Path, second_options: list[str], expected: list[str]) -> None:
+    manager = write_options_database(tmp_path, {"a.c": ["-I", "x"], "b.c": second_options})
+    assert manager.get_includes_and_defines(tmp_path / "x.h", []) == expected
+
+
+def test_named_header_source_without_entry_raises(tmp_path: Path, two_source_manager: CompilationOptionsManager) -> None:
+    with pytest.raises(UserNotificationException, match=r"missing\.c"):
+        two_source_manager.get_includes_and_defines(tmp_path / "x.h", [tmp_path / "missing.c"])
+
+
+def test_source_with_entry_ignores_header_sources(tmp_path: Path, two_source_manager: CompilationOptionsManager) -> None:
+    assert two_source_manager.get_includes_and_defines(tmp_path / "a.c", [tmp_path / "b.c"]) == ["-DCOMMON", "-DFEATURE", "-Iinc"]
+
+
+@pytest.mark.parametrize(
+    "header_source",
+    [
+        pytest.param(Path("a.c"), id="relative"),
+        pytest.param(Path("inc/../a.c"), id="dot_dot"),
+    ],
+)
+def test_relative_header_source_finds_its_entry(header_source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, two_source_manager: CompilationOptionsManager) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert two_source_manager.get_includes_and_defines(tmp_path / "x.h", [header_source]) == ["-DCOMMON", "-DFEATURE", "-Iinc"]
+
+
+def test_header_source_finds_an_entry_written_with_dot_dot(tmp_path: Path) -> None:
+    db_file = tmp_path / "compile_commands.json"
+    entries = [{"directory": (tmp_path / "build").as_posix(), "file": "../src/a.c", "arguments": ["cc_unknown", "-DFEATURE", "-c", "../src/a.c"]}]
+    db_file.write_text(json.dumps(entries))
+    manager = CompilationOptionsManager(db_file)
+    assert manager.get_includes_and_defines(tmp_path / "x.h", [tmp_path / "src" / "a.c"]) == ["-DFEATURE"]

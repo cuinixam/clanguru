@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from py_app_dev.core.logging import logger
 from typer.testing import CliRunner
 
 from clanguru.main import app
@@ -357,3 +358,57 @@ def test_docs_refuses_source_links_for_rst(tmp_path: Path) -> None:
     )
     assert result.exit_code != 0
     assert not output_file.exists()
+
+
+def _trace_block(condition: str, trace_id: str) -> str:
+    return f"#if {condition}\n/**\n * @trace {trace_id}\n * type: impl\n * id: {trace_id}\n */\nint {trace_id.lower()};\n#endif\n"
+
+
+def _write_database(tmp_path: Path, entries: dict[str, str]) -> Path:
+    database = tmp_path / "compile_commands.json"
+    database.write_text(
+        json.dumps([{"directory": str(tmp_path), "command": f"cc_unknown {flags} -c {name}", "file": str(tmp_path / name)} for name, flags in entries.items()]),
+        newline="\n",
+    )
+    return database
+
+
+@pytest.mark.parametrize(
+    ("header_sources", "expected_ids"),
+    [
+        (["a.c"], {"T_COMMON", "T_FEATURE"}),
+        (["a.c", "b.c"], {"T_COMMON"}),
+        ([], {"T_COMMON"}),
+    ],
+)
+def test_docs_resolves_header_branches_with_the_options_of_its_sources(tmp_path: Path, header_sources: list[str], expected_ids: set[str]) -> None:
+    database = _write_database(tmp_path, {"a.c": "-DCOMMON -DFEATURE", "b.c": "-DCOMMON"})
+    header = tmp_path / "foo.h"
+    header.write_text("#pragma once\n" + _trace_block("COMMON", "T_COMMON") + _trace_block("FEATURE", "T_FEATURE"), newline="\n")
+    output_file = tmp_path / "out.md"
+    arguments = ["docs", "--source-file", header.as_posix(), "--output-file", output_file.as_posix(), "--compilation-database", database.as_posix()]
+    for source in header_sources:
+        arguments += ["--header-source", (tmp_path / source).as_posix()]
+
+    result = runner.invoke(app, arguments)
+
+    assert result.exit_code == 0, result.output
+    output = output_file.read_text()
+    assert {trace_id for trace_id in ("T_COMMON", "T_FEATURE") if f":id: {trace_id}\n" in output} == expected_ids
+
+
+def test_docs_without_compilation_database_warns_and_renders(tmp_path: Path) -> None:
+    source_file = tmp_path / "foo.c"
+    source_file.write_text("int foo(void) { return 0; }\n", newline="\n")
+    output_file = tmp_path / "out.md"
+    messages: list[str] = []
+    sink_id = logger.add(messages.append, level="WARNING", filter=lambda record: record["level"].name == "WARNING")
+    try:
+        result = runner.invoke(app, ["docs", "--source-file", source_file.as_posix(), "--output-file", output_file.as_posix()])
+    finally:
+        logger.remove(sink_id)
+
+    assert result.exit_code == 0
+    assert output_file.exists()
+    assert len(messages) == 1
+    assert "foo.c" in messages[0]

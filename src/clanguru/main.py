@@ -70,11 +70,20 @@ def docs(
         help="Output documentation format. Supported: Myst Markdown flavour (default), Markdown, RestructuredText.",
     ),
     jinja_raw_tags: bool = typer.Option(False, help="Wrap code blocks with Jinja2 raw tags to prevent template parsing errors."),
-    source_links: bool = typer.Option(False, help="Add a 'source:' link with file and line to each documented declaration. Markdown and Myst only."),
+    source_links: bool = typer.Option(False, help="Add a 'source:' link with file and line above each code block. Markdown and Myst only."),
     project_root: Annotated[Path | None, typer.Option(help="Make the source link paths relative to this folder. Without it, the paths are absolute.")] = None,
+    header_source: Annotated[
+        list[Path] | None,
+        typer.Option(
+            help="Source file whose compile options a header uses; with several, the options common to all of them. Can be used multiple times. "
+            "Without it, a header uses the options common to all compilation database entries."
+        ),
+    ] = None,
 ) -> None:
+    if compilation_database is None:
+        logger.warning(f"No compilation database for {source_file}: its active and inactive #if branches cannot be told apart.")
     parser = CLangParser()
-    translation_unit = parser.load(source_file, CompilationOptionsManager(compilation_database))
+    translation_unit = parser.load(source_file, CompilationOptionsManager(compilation_database), header_source or [])
     formatter: OutputFormatter
     if format == DocsFormat.rst:
         formatter = RSTFormatter(jinja_raw_tags=jinja_raw_tags)
