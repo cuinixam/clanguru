@@ -341,3 +341,12 @@ def test_node_tokens_match_node_extent(tmp_path: Path) -> None:
         node_end = node.raw_node.extent.end.offset
         for token in node.tokens:
             assert node_start <= token.cached_offset_start <= node_end
+
+
+@pytest.mark.parametrize(("defines", "count"), [([], 1), (["FEATURE=1"], 0)])
+def test_skipped_ranges_of_a_header_follow_its_flags(tmp_path: Path, defines: list[str], count: int) -> None:
+    header = tmp_path / "feature.h"
+    header.write_text("#if FEATURE\nint feature;\n#endif\n", newline="\n")
+    compile_db = make_compile_commands(tmp_path, header, [], defines=defines)
+    translation_unit = CLangParser().load(header, CompilationOptionsManager(compile_db))
+    assert len(CLangParser.get_skipped_ranges(translation_unit)) == count

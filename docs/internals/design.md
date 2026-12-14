@@ -71,7 +71,7 @@ class Token:
 
 ### Handling Function and CppClass Nodes
 
-`Function` and `CppClass` are currently the only node types that are documented. They are handled as follows:
+`Function` and `CppClass` nodes carry a description token. `docs` does not use it: it renders the whole file (see the Documentation Generator workflow below). The nodes are handled as follows:
 
 1. When parsing, we identify nodes that represent functions or classes.
 2. For each of these nodes, we look for a description token:
@@ -94,6 +94,7 @@ Here's a class diagram illustrating the relationships between these components:
 classDiagram
     class DocStructure {
         +title: str
+        +content: List[SectionContent]
         +sections: List[Section]
         +add_section(section: Section)
     }
@@ -109,6 +110,11 @@ classDiagram
     }
     class TextContent {
         +text: str
+    }
+    class TraceContent {
+        +directive: str
+        +title: str
+        +options: Dict[str, str]
     }
     class CodeContent {
         +code: str
@@ -137,11 +143,13 @@ classDiagram
         +file_extension() str
     }
 
-    DocStructure --> "1..*" Section
+    DocStructure --> "0..*" SectionContent : content
+    DocStructure --> "0..*" Section
     Section --> "0..*" SectionContent
     Section --> "0..*" Section : subsections
     TextContent --|> SectionContent
     CodeContent --|> SectionContent
+    TraceContent --|> SectionContent
     MarkdownFormatter --|> OutputFormatter
     RSTFormatter --|> OutputFormatter
 ```
@@ -171,9 +179,9 @@ This function takes an `OutputFormatter` as a parameter, allowing the caller to 
 ### Workflow
 
 1. `generate_doc_structure` creates a `DocStructure` from a `TranslationUnit`.
-2. `DocStructure` is populated with `Section` objects, which in turn contain `SectionContent` (either `TextContent` or `CodeContent`).
+2. It walks the source file from top to bottom and fills the `DocStructure` content in file order: `TextContent` and `TraceContent` for each active doc comment, `CodeContent` for the lines between them. It adds no sections.
 3. `generate_documentation` takes this `DocStructure` and an `OutputFormatter`.
-4. The `OutputFormatter` traverses the `DocStructure`, formatting each section and its content according to the specific output format.
+4. The `OutputFormatter` traverses the `DocStructure`, formatting its content (and any sections) according to the specific output format.
 
 ### Extending the System
 

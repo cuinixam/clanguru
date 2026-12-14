@@ -124,7 +124,8 @@ class CompilationDatabase(DataClassJSONMixin):
     commands: list[CompileCommand]
 
     def get_compile_commands(self, file: Path) -> list[CompileCommand]:
-        return [command for command in self.commands if command.get_file_path() == file]
+        file_path = Path(os.path.normpath(file))
+        return [command for command in self.commands if Path(os.path.normpath(command.get_file_path())) == file_path]
 
     def get_output_files(self) -> list[Path]:
         result = []
@@ -168,12 +169,35 @@ class CompilationOptionsManager:
                 return commands[0].get_compile_options()
         return [] if self.no_default else self.default_options
 
-    def get_includes_and_defines(self, file: Path) -> list[str]:
+    def get_includes_and_defines(self, file: Path, header_sources: list[Path] | None = None) -> list[str]:
+        """
+        The preprocessor options of ``file``.
+
+        A file without an entry (a header) gets the options common to the entries of ``header_sources``,
+        or of the whole database when that list is empty. ``None`` keeps the default options.
+        """
         if self.compilation_database:
             commands: list[CompileCommand] = self.compilation_database.get_compile_commands(file)
             if commands:
                 return [*commands[0].get_includes_and_defines(), *system_include_args(commands[0])]
+            if header_sources is not None:
+                header_commands = self._get_header_source_commands(header_sources)
+                if header_commands:
+                    return [*_common_preprocessor_options(header_commands), *system_include_args(header_commands[0])]
         return [] if self.no_default else _filter_preprocessor_options(self.default_options)
+
+    def _get_header_source_commands(self, header_sources: list[Path]) -> list[CompileCommand]:
+        if not self.compilation_database:
+            return []
+        if not header_sources:
+            return self.compilation_database.commands
+        commands: list[CompileCommand] = []
+        for source in header_sources:
+            source_commands = self.compilation_database.get_compile_commands(source.absolute())
+            if not source_commands:
+                raise UserNotificationException(f"The header source '{source}' has no entry in the compilation database.")
+            commands.append(source_commands[0])
+        return commands
 
     def set_default_options(self, options: list[str]) -> None:
         self.default_options = options
@@ -231,21 +255,32 @@ def system_include_args(command: CompileCommand) -> list[str]:
 PREPROCESSOR_OPTIONS = ("-I", "-D", "-U", "-isystem", "-iquote", "-idirafter", "-include", "-imacros")
 
 
-def _filter_preprocessor_options(options: list[str]) -> list[str]:
-    """Keep only the preprocessor options (including their values when passed as separate arguments)."""
-    filtered: list[str] = []
+def _group_preprocessor_options(options: list[str]) -> list[tuple[str, ...]]:
+    """Group the preprocessor options, each with its value when passed as a separate argument."""
+    groups: list[tuple[str, ...]] = []
     take_next = False
     for option in options:
         if take_next:
-            filtered.append(option)
+            groups[-1] = (*groups[-1], option)
             take_next = False
-            continue
-        if option in PREPROCESSOR_OPTIONS:
-            filtered.append(option)
+        elif option in PREPROCESSOR_OPTIONS:
+            groups.append((option,))
             take_next = True
         elif option.startswith(PREPROCESSOR_OPTIONS):
-            filtered.append(option)
-    return filtered
+            groups.append((option,))
+    return groups
+
+
+def _filter_preprocessor_options(options: list[str]) -> list[str]:
+    """Keep only the preprocessor options (including their values when passed as separate arguments)."""
+    return [argument for group in _group_preprocessor_options(options) for argument in group]
+
+
+def _common_preprocessor_options(commands: list[CompileCommand]) -> list[str]:
+    """The preprocessor options every command has, in the order of the first command."""
+    groups_per_command = [_group_preprocessor_options(command.get_compile_options()) for command in commands]
+    common = [group for group in groups_per_command[0] if all(group in groups for groups in groups_per_command[1:])]
+    return [argument for group in common for argument in group]
 
 
 def filter_compilation_database(compilation_database: CompilationDatabase, source_files: list[Path]) -> CompilationDatabase:

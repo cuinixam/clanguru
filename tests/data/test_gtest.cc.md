@@ -1,28 +1,17 @@
 # test_gtest.cc
 
-## Functions
-
-### gtest_BlinkPeriodTestsBlinkPeriodTest_EvalGenerator_
-
 ```{code-block} c
 :linenos:
-:lineno-start: 41
+:lineno-start: 1
 
-INSTANTIATE_TEST_SUITE_P(BlinkPeriodTests, BlinkPeriodTest, ::testing::Values(1, 2))
+/**
+ * @file
+ * GTest fixture used to exercise clanguru's doc generator against real
+ * google-test macros (TEST, TEST_P). Expanded class names carry the
+ * `_Test` suffix that gtest adds internally.
+ */
+#include <gtest/gtest.h>
 ```
-
-### gtest_BlinkPeriodTestsBlinkPeriodTest_EvalGenerateName_
-
-```{code-block} c
-:linenos:
-:lineno-start: 41
-
-INSTANTIATE_TEST_SUITE_P(BlinkPeriodTests, BlinkPeriodTest, ::testing::Values(1, 2))
-```
-
-## Classes
-
-### power_signal_processing_test_power_stays_off_Test
 
 ```{test} power_signal_processing.test_power_stays_off
    :id: TS_PSP-001
@@ -35,20 +24,14 @@ INSTANTIATE_TEST_SUITE_P(BlinkPeriodTests, BlinkPeriodTest, ::testing::Values(1,
 :lineno-start: 18
 
 TEST(power_signal_processing, test_power_stays_off)
-```
-
-### BlinkPeriodTest
-
-```{code-block} c
-:linenos:
-:lineno-start: 23
+{
+    SUCCEED();
+}
 
 class BlinkPeriodTest : public ::testing::TestWithParam<int>
 {
-}
+};
 ```
-
-### BlinkPeriodTest_CalculatesCorrectBlinkPeriod_Test
 
 ```{test} BlinkPeriodTests/BlinkPeriodTest.CalculatesCorrectBlinkPeriod/*
    :id: TS_LC-003
@@ -61,4 +44,9 @@ class BlinkPeriodTest : public ::testing::TestWithParam<int>
 :lineno-start: 36
 
 TEST_P(BlinkPeriodTest, CalculatesCorrectBlinkPeriod)
+{
+    EXPECT_GE(GetParam(), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(BlinkPeriodTests, BlinkPeriodTest, ::testing::Values(1, 2));
 ```

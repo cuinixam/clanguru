@@ -51,7 +51,7 @@ pipx install clanguru
 
 Clanguru provides five main commands for C/C++ code analysis and utility operations:
 
-- **Documentation**: Generate (minimal) documentation for C/C++ sources functions and classes.
+- **Documentation**: Render a C/C++ source or header file as a page: its doc comments become text and trace items, the rest of the file is shown as code.
   It supports multiple output formats including Myst Markdown, standard Markdown, and RestructuredText.
 - **Testing**: Create mock objects for unit testing C functions, or a Python binding with Python mocks to test C code from Python
 - **Analysis**: Understand object file dependencies and symbol usage. It can generate HTML and Excel reports.
