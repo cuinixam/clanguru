@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.27.0 (2026-12-15)
+
+### Features
+
+- Render a source file as it is, with only active doc comments as text and trace items (clg-020) ([`46b6e0a`](https://github.com/cuinixam/clanguru/commit/46b6e0a52bc72c24b7a06d5ddd8045fbf9a93fbb))
+
 ## v0.26.0 (2026-11-24)
 
 ### Features
