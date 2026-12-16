@@ -10,8 +10,6 @@
 
 ### In Progress
 
-- [CLG-002 — Filter object dependencies by the linked map or ELF file](clg-002.md)
-
 ### Blocked
 
 ### Ready
