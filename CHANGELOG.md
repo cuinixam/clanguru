@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.28.0 (2026-12-17)
+
+### Features
+
+- Keep only the symbols linked into the elf file (clg-002) ([`f4082c1`](https://github.com/cuinixam/clanguru/commit/f4082c1e1001aafa694196c4233ce91756ec0872))
+
 ## v0.27.0 (2026-12-15)
 
 ### Features
