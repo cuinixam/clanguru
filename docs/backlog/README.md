@@ -10,7 +10,7 @@
 
 ### In Progress
 
-### Blocked
+### Impeded
 
 ### Ready
 
